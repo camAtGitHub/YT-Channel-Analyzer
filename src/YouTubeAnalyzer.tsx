@@ -44,6 +44,19 @@ const YouTubeAnalyzer = () => {
   const [outlierFilter, setOutlierFilter] = useState('none');
   const [showApiKeyModal, setShowApiKeyModal] = useState(false);
   const [apiCallCount, setApiCallCount] = useState(0);
+  const [weights, setWeights] = useState({
+    discussion: 1.0,
+    reach: 1.0,
+    quality: 1.0,
+    longevity: 1.0,
+  });
+  const [pendingWeights, setPendingWeights] = useState({
+    discussion: 1.0,
+    reach: 1.0,
+    quality: 1.0,
+    longevity: 1.0,
+  });
+  const [showWeightPanel, setShowWeightPanel] = useState(false);
 
   // Load API key from localStorage on mount
   useEffect(() => {
@@ -57,6 +70,33 @@ const YouTubeAnalyzer = () => {
       console.error('Failed to load API key from localStorage:', err);
     }
   }, []);
+
+  // Load weights from localStorage on mount
+  useEffect(() => {
+    try {
+      const savedWeights = localStorage.getItem('yt-analyzer-weights');
+      if (savedWeights) {
+        const parsed = JSON.parse(savedWeights);
+        setWeights(parsed);
+        setPendingWeights(parsed);
+      }
+    } catch (err) {
+      console.error('Failed to load weights from localStorage:', err);
+    }
+  }, []);
+
+  // Debounce weight changes
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setWeights(pendingWeights);
+      try {
+        localStorage.setItem('yt-analyzer-weights', JSON.stringify(pendingWeights));
+      } catch (err) {
+        console.error('Failed to save weights to localStorage:', err);
+      }
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [pendingWeights]);
 
   // Debug function for browser console
   useEffect(() => {
@@ -82,44 +122,92 @@ const YouTubeAnalyzer = () => {
         });
       }
 
-      return 'Debug info logged above';
-    };
-  }, [videos, sortedMinimal, minimalVideos, outlierFilter, channelAverages, currentPage, maxAge]);
-
-  const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, maxAge) => {
-    return videos.map((video) => {
-      const cpdRatio = avgCpd > 0 ? video.cpd / avgCpd : 0;
-      const viewsRatio = avgViews > 0 ? video.views / avgViews : 0;
-      const engagementRatio = avgEngagement > 0 ? video.engagementRate / avgEngagement : 0;
-
-      return {
-        ...video,
-        cpdRatio,
-        viewsRatio,
-        engagementRatio,
-        greatQuality: Math.sqrt(
-          cpdRatio * (video.lpv || 0.001) * engagementRatio,
-        ),
-        hiddenGemV2: video.zEngagement / Math.sqrt(Math.log10(viewsRatio + 1)),
-        sustainedQuality:
-          video.engagementRate * Math.exp(-video.daysAgo / maxAge),
-      };
-    });
+    return 'Debug info logged above';
   };
+}, [videos, sortedMinimal, minimalVideos, outlierFilter, channelAverages, currentPage, maxAge]);
+
+const computeMegaScore = (discussion, reach, quality, longevity, weights) => {
+  const EPSILON = 0.001;
+
+  const d = Math.max(discussion, EPSILON);
+  const r = Math.max(reach, EPSILON);
+  const q = Math.max(quality, EPSILON);
+  const l = Math.max(longevity, EPSILON);
+
+  const { discussion: wd, reach: wr, quality: wq, longevity: wl } = weights;
+  const totalWeight = wd + wr + wq + wl;
+
+  if (totalWeight === 0) return 1.0;
+
+  const product =
+    Math.pow(d, wd) *
+    Math.pow(r, wr) *
+    Math.pow(q, wq) *
+    Math.pow(l, wl);
+
+  return Math.pow(product, 1 / totalWeight);
+};
+
+const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, avgSustainedQuality, maxAge, weights) => {
+  return videos.map((video) => {
+    const cpdRatio = avgCpd > 0 ? video.cpd / avgCpd : 0;
+    const viewsRatio = avgViews > 0 ? video.views / avgViews : 0;
+    const engagementRatio = avgEngagement > 0 ? video.engagementRate / avgEngagement : 0;
+    const sustainedQualityRatio = avgSustainedQuality > 0
+      ? video.sustainedQuality / avgSustainedQuality
+      : 1;
+
+    const megaScore = computeMegaScore(
+      cpdRatio,
+      viewsRatio,
+      engagementRatio,
+      sustainedQualityRatio,
+      weights,
+    );
+
+    return {
+      ...video,
+      cpdRatio,
+      viewsRatio,
+      engagementRatio,
+      sustainedQualityRatio,
+      megaScore,
+      greatQuality: Math.sqrt(
+        cpdRatio * (video.lpv || 0.001) * engagementRatio,
+      ),
+      hiddenGemV2: video.zEngagement / Math.sqrt(Math.log10(viewsRatio + 1)),
+      sustainedQuality:
+        video.engagementRate * Math.exp(-video.daysAgo / maxAge),
+    };
+  });
+};
 
   const enrichVideos = (
     pageMinimal,
     avgCpd,
     avgViews,
     avgEngagement,
+    avgSustainedQuality,
     stdEngagement,
     channelMaxAge,
+    weights,
   ) => {
     return pageMinimal.map((video) => {
       const cpdRatio = avgCpd > 0 ? video.cpd / avgCpd : 0;
       const viewsRatio = avgViews > 0 ? video.views / avgViews : 0;
       const engagementRatio =
         avgEngagement > 0 ? video.engagementRate / avgEngagement : 0;
+      const sustainedQualityRatio = avgSustainedQuality > 0
+        ? video.sustainedQuality / avgSustainedQuality
+        : 1;
+
+      const megaScore = computeMegaScore(
+        cpdRatio,
+        viewsRatio,
+        engagementRatio,
+        sustainedQualityRatio,
+        weights,
+      );
 
       const watchabilityScore = Math.sqrt(
         cpdRatio * (video.lpv || 0.01) * engagementRatio,
@@ -138,6 +226,8 @@ const YouTubeAnalyzer = () => {
         cpdRatio,
         viewsRatio,
         engagementRatio,
+        sustainedQualityRatio,
+        megaScore,
         watchabilityScore,
         hiddenGemV2,
         sustainedQuality,
@@ -158,6 +248,7 @@ const YouTubeAnalyzer = () => {
     qualityPercentile: (v) => v.qualityPercentile,
     powerCpd: (v) => v.powerCpd,
     zEngagement: (v) => v.zEngagement,
+    megaScore: (v) => v.megaScore,
     viralOutliers: (v) => v.viewsRatio,
     engagementOutliers: (v) => v.zEngagement,
     commentOutliers: (v) => v.cpdRatio,
@@ -173,7 +264,9 @@ const YouTubeAnalyzer = () => {
         channelAverages.avgCpd,
         channelAverages.avgViews,
         channelAverages.avgEngagement,
+        channelAverages.avgSustainedQuality,
         maxAge,
+        weights,
       );
 
       let filteredVideos = enrichedForSort;
@@ -213,13 +306,15 @@ const YouTubeAnalyzer = () => {
         channelAverages.avgCpd,
         channelAverages.avgViews,
         channelAverages.avgEngagement,
+        channelAverages.avgSustainedQuality,
         0,
         maxAge,
+        weights,
       );
       setEnrichedPages((prev) => ({ ...prev, [currentPage]: pageEnriched }));
       setVideos(pageEnriched);
     }
-  }, [sortBy, minimalVideos, channelAverages, currentPage, maxAge]);
+  }, [sortBy, minimalVideos, channelAverages, currentPage, maxAge, weights]);
 
   const parseDuration = (duration) => {
     const match = duration.match(/PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/i);
@@ -519,10 +614,13 @@ const YouTubeAnalyzer = () => {
 
       setMinimalVideos(minimalVideosData);
 
+      const avgSustainedQuality = minimalVideosData.reduce((sum, v) => sum + v.sustainedQuality, 0) / minimalVideosData.length;
+
       setChannelAverages({
         avgCpd,
         avgViews,
         avgEngagement,
+        avgSustainedQuality,
       });
 
       setProgress('');
@@ -542,6 +640,7 @@ const YouTubeAnalyzer = () => {
       filteredCount,
       sortBy,
       maxAge,
+      weights,
       timestamp: Date.now(),
     };
     const json = JSON.stringify(data, null, 2);
@@ -623,6 +722,10 @@ const YouTubeAnalyzer = () => {
             data.maxAge ||
               Math.max(...data.minimalVideos.map((v) => v.daysAgo)),
           );
+          if (data.weights) {
+            setWeights(data.weights);
+            setPendingWeights(data.weights);
+          }
           setHasApiKey(true);
           setError('');
 
@@ -639,9 +742,11 @@ const YouTubeAnalyzer = () => {
             data.channelAverages.avgCpd,
             data.channelAverages.avgViews,
             data.channelAverages.avgEngagement,
+            data.channelAverages.avgSustainedQuality || 0,
             0,
             data.maxAge ||
               Math.max(...data.minimalVideos.map((v) => v.daysAgo)),
+            data.weights || weights,
           );
           setEnrichedPages({ 0: firstPageEnriched });
           setVideos(firstPageEnriched);
@@ -1027,6 +1132,15 @@ const YouTubeAnalyzer = () => {
                 <h2 className="text-xl font-bold text-gray-900">Results</h2>
 
                 <div className="flex flex-wrap gap-3">
+                  <button
+                    onClick={() => setShowWeightPanel(!showWeightPanel)}
+                    className="flex items-center gap-2 px-4 py-2 bg-gray-100 text-gray-700 rounded-lg font-semibold hover:bg-gray-200 transition"
+                    title="Tune Mega Score weights"
+                  >
+                    <span>⚙️</span>
+                    Tune Weights
+                  </button>
+
                   <select
                     value={sortBy}
                     onChange={(e) => setSortBy(e.target.value)}
@@ -1045,6 +1159,9 @@ const YouTubeAnalyzer = () => {
                     </option>
                     <option value="powerCpd">Power CPD</option>
                     <option value="zEngagement">Z-Score Engagement</option>
+                    <option value="megaScore">
+                      ⭐ Mega Score (Combined)
+                    </option>
                     <option value="viralOutliers">
                       🔥 Viral Outliers (5x+ views)
                     </option>
@@ -1076,6 +1193,108 @@ const YouTubeAnalyzer = () => {
                   </button>
                 </div>
               </div>
+
+              {showWeightPanel && (
+                <div className="mb-4 p-4 bg-gray-50 rounded-lg border border-gray-200">
+                  <h3 className="font-semibold text-gray-900 mb-3">
+                    Weight Configuration
+                  </h3>
+                  <p className="text-sm text-gray-600 mb-4">
+                    Adjust weights to customize how the Mega Score combines the four dimensions. Higher weight = more importance. 0 = ignore completely.
+                  </p>
+                  
+                  <div className="space-y-3">
+                    <div className="flex items-center gap-3">
+                      <div className="w-24 text-sm font-medium text-gray-700" title="How much conversation this video generates">
+                        Discussion
+                      </div>
+                      <input
+                        type="range"
+                        min="0"
+                        max="3"
+                        step="0.5"
+                        value={pendingWeights.discussion}
+                        onChange={(e) => setPendingWeights({ ...pendingWeights, discussion: parseFloat(e.target.value) })}
+                        className="flex-1 h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer"
+                      />
+                      <div className="w-8 text-sm text-gray-600 text-right">
+                        {pendingWeights.discussion.toFixed(1)}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-3">
+                      <div className="w-24 text-sm font-medium text-gray-700" title="How widely this video spread compared to typical">
+                        Virality
+                      </div>
+                      <input
+                        type="range"
+                        min="0"
+                        max="3"
+                        step="0.5"
+                        value={pendingWeights.reach}
+                        onChange={(e) => setPendingWeights({ ...pendingWeights, reach: parseFloat(e.target.value) })}
+                        className="flex-1 h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer"
+                      />
+                      <div className="w-8 text-sm text-gray-600 text-right">
+                        {pendingWeights.reach.toFixed(1)}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-3">
+                      <div className="w-24 text-sm font-medium text-gray-700" title="How actively viewers interact with this video">
+                        Engagement
+                      </div>
+                      <input
+                        type="range"
+                        min="0"
+                        max="3"
+                        step="0.5"
+                        value={pendingWeights.quality}
+                        onChange={(e) => setPendingWeights({ ...pendingWeights, quality: parseFloat(e.target.value) })}
+                        className="flex-1 h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer"
+                      />
+                      <div className="w-8 text-sm text-gray-600 text-right">
+                        {pendingWeights.quality.toFixed(1)}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-3">
+                      <div className="w-24 text-sm font-medium text-gray-700" title="How well this video holds up over time">
+                        Evergreen
+                      </div>
+                      <input
+                        type="range"
+                        min="0"
+                        max="3"
+                        step="0.5"
+                        value={pendingWeights.longevity}
+                        onChange={(e) => setPendingWeights({ ...pendingWeights, longevity: parseFloat(e.target.value) })}
+                        className="flex-1 h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer"
+                      />
+                      <div className="w-8 text-sm text-gray-600 text-right">
+                        {pendingWeights.longevity.toFixed(1)}
+                      </div>
+                    </div>
+                  </div>
+
+                  <button
+                    onClick={() => {
+                      const defaults = { discussion: 1.0, reach: 1.0, quality: 1.0, longevity: 1.0 };
+                      setPendingWeights(defaults);
+                    }}
+                    className="mt-4 px-4 py-2 bg-gray-200 text-gray-700 rounded-lg font-semibold hover:bg-gray-300 transition text-sm"
+                  >
+                    Reset to Defaults
+                  </button>
+
+                  <div className="mt-4 p-3 bg-blue-50 rounded border border-blue-200">
+                    <p className="text-xs text-blue-900">
+                      <strong>Score Interpretation:</strong><br/>
+                      &lt; 0.5 = Well below average | 0.5-1.0 = Below average | 1.0-1.5 = Average | 1.5-2.5 = Above average | 2.5-5.0 = Excellent | &gt; 5.0 = Exceptional
+                    </p>
+                  </div>
+                </div>
+              )}
 
                <div className="overflow-x-auto">
                 {(() => {
@@ -1253,6 +1472,12 @@ const YouTubeAnalyzer = () => {
                                 📉 Underperformer
                               </span>
                             )}
+
+                            {video.megaScore > 2.5 && (
+                              <span className="px-2 py-1 bg-gradient-to-r from-yellow-100 to-orange-100 text-orange-800 rounded text-xs font-semibold">
+                                ⭐ Top Pick
+                              </span>
+                            )}
                           </div>
 
                           <button
@@ -1363,6 +1588,41 @@ const YouTubeAnalyzer = () => {
                                     <span className="font-bold">
                                       {video.engagementRatio.toFixed(2)}x
                                     </span>
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div>
+                                <h4 className="font-semibold text-gray-900 mb-2">
+                                  Mega Score
+                                </h4>
+                                <div className="space-y-2 text-xs">
+                                  <div>
+                                    <div className="font-mono">
+                                      <span className="text-gray-600">
+                                        Mega Score =
+                                      </span>{' '}
+                                      <span className="font-bold text-orange-600">
+                                        {video.megaScore?.toFixed(2)}
+                                      </span>
+                                    </div>
+                                    <div className="text-gray-600 mt-1">
+                                      Weighted geometric mean of: Discussion ({weights.discussion.toFixed(1)}), Virality ({weights.reach.toFixed(1)}), Engagement ({weights.quality.toFixed(1)}), Evergreen ({weights.longevity.toFixed(1)})
+                                    </div>
+                                  </div>
+                                  <div className="font-mono text-xs">
+                                    <div>
+                                      <span className="text-gray-600">Discussion Ratio (CPD) =</span> {video.cpdRatio?.toFixed(2)}x
+                                    </div>
+                                    <div>
+                                      <span className="text-gray-600">Virality Ratio (Views) =</span> {video.viewsRatio?.toFixed(2)}x
+                                    </div>
+                                    <div>
+                                      <span className="text-gray-600">Engagement Ratio =</span> {video.engagementRatio?.toFixed(2)}x
+                                    </div>
+                                    <div>
+                                      <span className="text-gray-600">Evergreen Ratio =</span> {video.sustainedQualityRatio?.toFixed(2)}x
+                                    </div>
                                   </div>
                                 </div>
                               </div>
