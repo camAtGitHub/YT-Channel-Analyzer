@@ -1911,6 +1911,45 @@ const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, avgSustainedQ
                       percentage of viewers interacted.
                     </p>
                   </div>
+
+                  <div>
+                    <h4 className="font-semibold text-pink-600 mb-2">
+                      ⭐ Mega Score
+                    </h4>
+                    <p className="text-gray-700 mb-1">
+                      <strong>Formula:</strong> Weighted geometric mean of Discussion Ratio<sup>w</sup> × Virality Ratio<sup>w</sup> × Engagement Ratio<sup>w</sup> × Evergreen Ratio<sup>w</sup>
+                    </p>
+                    <p className="text-gray-600 mb-2">
+                      Combines four distinct dimensions (discussion, virality, engagement, longevity) into a single comprehensive quality score. Weights default to 1.0 each but can be tuned.
+                    </p>
+                    <p className="text-gray-700 mb-1">
+                      <strong>Interpretation:</strong>
+                    </p>
+                    <ul className="text-gray-600 text-xs space-y-0.5">
+                      <li>&lt; 0.5 = Well below average | 0.5-1.0 = Below average</li>
+                      <li>1.0-1.5 = Average | 1.5-2.5 = Above average</li>
+                      <li>2.5-5.0 = Excellent | &gt; 5.0 = Exceptional</li>
+                    </ul>
+                    <p className="text-gray-700 mt-2">
+                      <strong>Tagged when:</strong> Score &gt; 2.5 (⭐ Top Pick)
+                    </p>
+                  </div>
+
+                  <div>
+                    <h4 className="font-semibold text-teal-600 mb-2">
+                      ⚡ Power CPD
+                    </h4>
+                    <p className="text-gray-700 mb-1">
+                      <strong>Formula:</strong> CPD ÷ sqrt(Days Since Published)
+                    </p>
+                    <p className="text-gray-600 mb-2">
+                      Applies square-root decay to age, boosting comments on
+                      older videos proportionally.
+                    </p>
+                    <p className="text-gray-700">
+                      <strong>Tagged when:</strong> Score &gt; 1
+                    </p>
+                  </div>
                 </div>
 
                 <div className="space-y-4">
@@ -1980,22 +2019,6 @@ const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, avgSustainedQ
                     <p className="text-gray-700">
                       <strong>Tagged when:</strong> Percentile &gt; 90 (top 10%
                       of channel)
-                    </p>
-                  </div>
-
-                  <div>
-                    <h4 className="font-semibold text-teal-600 mb-2">
-                      ⚡ Power CPD
-                    </h4>
-                    <p className="text-gray-700 mb-1">
-                      <strong>Formula:</strong> CPD ÷ sqrt(Days Since Published)
-                    </p>
-                    <p className="text-gray-600 mb-2">
-                      Applies square-root decay to age, boosting comments on
-                      older videos proportionally.
-                    </p>
-                    <p className="text-gray-700">
-                      <strong>Tagged when:</strong> Score &gt; 1
                     </p>
                   </div>
 
