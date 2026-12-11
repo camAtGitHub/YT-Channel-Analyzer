@@ -17,6 +17,16 @@ import {
   Info,
   Clock,
 } from 'lucide-react';
+import {
+  DEFAULT_WEIGHTS,
+  computeAnalytics,
+  computeMegaScore,
+  compareDesc,
+  daysSince,
+  parseCount,
+  parseDuration,
+  sanitizeWeights,
+} from './stats';
 
 const YouTubeAnalyzer = () => {
   const [apiKey, setApiKey] = useState('');
@@ -39,23 +49,12 @@ const YouTubeAnalyzer = () => {
   const videosPerPage = 50;
   const [minimalVideos, setMinimalVideos] = useState([]);
   const [sortedMinimal, setSortedMinimal] = useState([]);
-  const [enrichedPages, setEnrichedPages] = useState({});
   const [maxAge, setMaxAge] = useState(0);
   const [outlierFilter, setOutlierFilter] = useState('none');
   const [showApiKeyModal, setShowApiKeyModal] = useState(false);
   const [apiCallCount, setApiCallCount] = useState(0);
-  const [weights, setWeights] = useState({
-    discussion: 1.0,
-    reach: 1.0,
-    quality: 1.0,
-    longevity: 1.0,
-  });
-  const [pendingWeights, setPendingWeights] = useState({
-    discussion: 1.0,
-    reach: 1.0,
-    quality: 1.0,
-    longevity: 1.0,
-  });
+  const [weights, setWeights] = useState(DEFAULT_WEIGHTS);
+  const [pendingWeights, setPendingWeights] = useState(DEFAULT_WEIGHTS);
   const [showWeightPanel, setShowWeightPanel] = useState(false);
 
   // Load API key from localStorage on mount
@@ -76,7 +75,7 @@ const YouTubeAnalyzer = () => {
     try {
       const savedWeights = localStorage.getItem('yt-analyzer-weights');
       if (savedWeights) {
-        const parsed = JSON.parse(savedWeights);
+        const parsed = sanitizeWeights(JSON.parse(savedWeights));
         setWeights(parsed);
         setPendingWeights(parsed);
       }
@@ -118,123 +117,13 @@ const YouTubeAnalyzer = () => {
           engagementRate: sample.engagementRate,
           zEngagement: sample.zEngagement,
           cpd: sample.cpd,
-          cpdRatio: sample.cpd ? sample.cpd / channelAverages.avgCpd : 'N/A'
+          cpdRatio: sample.cpdRatio,
         });
       }
 
-    return 'Debug info logged above';
-  };
-}, [videos, sortedMinimal, minimalVideos, outlierFilter, channelAverages, currentPage, maxAge]);
-
-const computeMegaScore = (discussion, reach, quality, longevity, weights) => {
-  const EPSILON = 0.001;
-
-  const d = Math.max(discussion, EPSILON);
-  const r = Math.max(reach, EPSILON);
-  const q = Math.max(quality, EPSILON);
-  const l = Math.max(longevity, EPSILON);
-
-  const { discussion: wd, reach: wr, quality: wq, longevity: wl } = weights;
-  const totalWeight = wd + wr + wq + wl;
-
-  if (totalWeight === 0) return 1.0;
-
-  const product =
-    Math.pow(d, wd) *
-    Math.pow(r, wr) *
-    Math.pow(q, wq) *
-    Math.pow(l, wl);
-
-  return Math.pow(product, 1 / totalWeight);
-};
-
-const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, avgSustainedQuality, maxAge, weights) => {
-  return videos.map((video) => {
-    const cpdRatio = avgCpd > 0 ? video.cpd / avgCpd : 0;
-    const viewsRatio = avgViews > 0 ? video.views / avgViews : 0;
-    const engagementRatio = avgEngagement > 0 ? video.engagementRate / avgEngagement : 0;
-    const sustainedQualityRatio = avgSustainedQuality > 0
-      ? video.sustainedQuality / avgSustainedQuality
-      : 1;
-
-    const megaScore = computeMegaScore(
-      cpdRatio,
-      viewsRatio,
-      engagementRatio,
-      sustainedQualityRatio,
-      weights,
-    );
-
-    return {
-      ...video,
-      cpdRatio,
-      viewsRatio,
-      engagementRatio,
-      sustainedQualityRatio,
-      megaScore,
-      greatQuality: Math.sqrt(
-        cpdRatio * (video.lpv || 0.001) * engagementRatio,
-      ),
-      hiddenGemV2: video.zEngagement / Math.sqrt(Math.log10(viewsRatio + 1)),
-      sustainedQuality:
-        video.engagementRate * Math.exp(-video.daysAgo / maxAge),
+      return 'Debug info logged above';
     };
-  });
-};
-
-  const enrichVideos = (
-    pageMinimal,
-    avgCpd,
-    avgViews,
-    avgEngagement,
-    avgSustainedQuality,
-    stdEngagement,
-    channelMaxAge,
-    weights,
-  ) => {
-    return pageMinimal.map((video) => {
-      const cpdRatio = avgCpd > 0 ? video.cpd / avgCpd : 0;
-      const viewsRatio = avgViews > 0 ? video.views / avgViews : 0;
-      const engagementRatio =
-        avgEngagement > 0 ? video.engagementRate / avgEngagement : 0;
-      const sustainedQualityRatio = avgSustainedQuality > 0
-        ? video.sustainedQuality / avgSustainedQuality
-        : 1;
-
-      const megaScore = computeMegaScore(
-        cpdRatio,
-        viewsRatio,
-        engagementRatio,
-        sustainedQualityRatio,
-        weights,
-      );
-
-      const watchabilityScore = Math.sqrt(
-        cpdRatio * (video.lpv || 0.01) * engagementRatio,
-      );
-      const hiddenGemV2 =
-        video.zEngagement / Math.sqrt(Math.log10(viewsRatio + 1));
-      const sustainedQuality =
-        video.engagementRate * Math.exp(-video.daysAgo / channelMaxAge);
-
-      const greatQuality = Math.sqrt(
-        cpdRatio * (video.lpv || 0.001) * engagementRatio,
-      );
-
-      return {
-        ...video,
-        cpdRatio,
-        viewsRatio,
-        engagementRatio,
-        sustainedQualityRatio,
-        megaScore,
-        watchabilityScore,
-        hiddenGemV2,
-        sustainedQuality,
-        greatQuality,
-      };
-    });
-  };
+  }, [videos, sortedMinimal, minimalVideos, outlierFilter, channelAverages, currentPage, maxAge]);
 
   const metrics = {
     cpd: (v) => v.cpd,
@@ -257,36 +146,31 @@ const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, avgSustainedQ
 
 
 
+  // Every score is computed once, when data is fetched or loaded (see
+  // computeAnalytics in stats.ts). Here we only add the Mega Score (it
+  // depends on the weights), then filter, sort and paginate.
   useEffect(() => {
     if (minimalVideos.length > 0 && channelAverages) {
-      const enrichedForSort = enrichForSorting(
-        minimalVideos,
-        channelAverages.avgCpd,
-        channelAverages.avgViews,
-        channelAverages.avgEngagement,
-        channelAverages.avgSustainedQuality,
-        maxAge,
-        weights,
-      );
+      const scoredForSort = minimalVideos.map((video) => ({
+        ...video,
+        megaScore: computeMegaScore(video, weights),
+      }));
+      let filteredVideos = scoredForSort;
 
-      let filteredVideos = enrichedForSort;
-      
       // Apply filtering for outlier sorts
       if (sortBy === 'viralOutliers') {
-        filteredVideos = enrichedForSort.filter((video) => video.viewsRatio > 5);
+        filteredVideos = scoredForSort.filter((video) => video.viewsRatio > 5);
       } else if (sortBy === 'engagementOutliers') {
-        filteredVideos = enrichedForSort.filter((video) => video.zEngagement > 3);
+        filteredVideos = scoredForSort.filter((video) => video.zEngagement > 3);
       } else if (sortBy === 'commentOutliers') {
-        filteredVideos = enrichedForSort.filter((video) => video.cpdRatio > 10);
+        filteredVideos = scoredForSort.filter((video) => video.cpdRatio > 10);
       } else if (sortBy === 'underperformers') {
-        filteredVideos = enrichedForSort.filter((video) => video.zEngagement < -2);
+        filteredVideos = scoredForSort.filter((video) => video.zEngagement < -2);
       }
 
-      const newSorted = filteredVideos.length === 0 ? [] : [...filteredVideos].sort((a, b) => {
-        const aVal = metrics[sortBy](a);
-        const bVal = metrics[sortBy](b);
-        return (bVal || 0) - (aVal || 0);
-      });
+      const newSorted = [...filteredVideos].sort((a, b) =>
+        compareDesc(metrics[sortBy](a), metrics[sortBy](b)),
+      );
 
       setSortedMinimal(newSorted);
 
@@ -298,32 +182,15 @@ const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, avgSustainedQ
       }
 
       const start = actualCurrentPage * videosPerPage;
-      const end = start + videosPerPage;
-      const pageMinimal = newSorted.slice(start, end);
-
-      const pageEnriched = enrichVideos(
-        pageMinimal,
-        channelAverages.avgCpd,
-        channelAverages.avgViews,
-        channelAverages.avgEngagement,
-        channelAverages.avgSustainedQuality,
-        0,
-        maxAge,
-        weights,
-      );
-      setEnrichedPages((prev) => ({ ...prev, [currentPage]: pageEnriched }));
-      setVideos(pageEnriched);
+      setVideos(newSorted.slice(start, start + videosPerPage));
     }
-  }, [sortBy, minimalVideos, channelAverages, currentPage, maxAge, weights]);
+  }, [sortBy, minimalVideos, channelAverages, currentPage, weights]);
 
-  const parseDuration = (duration) => {
-    const match = duration.match(/PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/i);
-    if (!match) return 0;
-    const hours = parseInt(match[1] || '0');
-    const minutes = parseInt(match[2] || '0');
-    const seconds = parseInt(match[3] || '0');
-    return hours * 3600 + minutes * 60 + seconds;
-  };
+  // Display helpers: unknown values (hidden likes, comments off, too new to
+  // score) show as a dash instead of NaN.
+  const fmt = (x, digits) => (Number.isFinite(x) ? x.toFixed(digits) : '—');
+  const fmtCount = (x, unknown = 'hidden') =>
+    Number.isFinite(x) ? x.toLocaleString() : unknown;
 
   const formatDuration = (seconds) => {
     if (seconds === 0) return '0:00';
@@ -362,6 +229,7 @@ const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, avgSustainedQ
     if (handle.startsWith('UC')) return handle;
 
     try {
+      setApiCallCount((prev) => prev + 1);
       const response = await fetch(
         `https://www.googleapis.com/youtube/v3/channels?part=id&forHandle=${handle}&key=${apiKey}`,
       );
@@ -372,6 +240,7 @@ const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, avgSustainedQ
         return data.items[0].id;
       }
 
+      setApiCallCount((prev) => prev + 1);
       const searchResponse = await fetch(
         `https://www.googleapis.com/youtube/v3/search?part=snippet&type=channel&q=${handle}&key=${apiKey}&maxResults=1`,
       );
@@ -416,6 +285,7 @@ const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, avgSustainedQ
 
       setProgress('Fetching channel information...');
 
+      setApiCallCount((prev) => prev + 1);
       const channelResponse = await fetch(
         `https://www.googleapis.com/youtube/v3/channels?part=contentDetails,snippet,statistics&id=${channelId}&key=${apiKey}`,
       );
@@ -453,7 +323,7 @@ const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, avgSustainedQ
       let allVideoIds = [];
       let nextPageToken = null;
       let pageCount = 0;
-      const maxPages = Math.min(Math.ceil(maxVideosToAnalyze / 50), 200);
+      const maxPages = Math.min(Math.ceil(maxVideosToAnalyze / 50), 2000);
 
       while (pageCount < maxPages && allVideoIds.length < maxVideosToAnalyze) {
         const playlistUrl = `https://www.googleapis.com/youtube/v3/playlistItems?part=contentDetails&playlistId=${uploadsPlaylistId}&maxResults=50&key=${apiKey}${nextPageToken ? `&pageToken=${nextPageToken}` : ''}`;
@@ -490,6 +360,7 @@ const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, avgSustainedQ
 
         const videoUrl = `https://www.googleapis.com/youtube/v3/videos?part=snippet,statistics,contentDetails&id=${batch.join(',')}&key=${apiKey}`;
 
+        setApiCallCount((prev) => prev + 1);
         const videoResponse = await fetch(videoUrl);
         const videoData = await videoResponse.json();
 
@@ -510,118 +381,43 @@ const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, avgSustainedQ
       // Limit to max videos to analyze
       filteredVideoDetails = filteredVideoDetails.slice(0, maxVideosToAnalyze);
 
-      setFilteredCount(fetchedCount - filteredVideoDetails.length);
+      setFilteredCount(videoDetails.length - filteredVideoDetails.length);
       setProgress(`Filtering videos (min ${minVideoLength}min length)...`);
+
+      if (filteredVideoDetails.length === 0) {
+        throw new Error(
+          `No videos of ${minVideoLength}+ minutes found. Lower the minimum length and try again.`,
+        );
+      }
+
       setProgress('Calculating analytics...');
       const now = new Date();
-      const processedVideos = filteredVideoDetails.map((video) => {
+      const rawVideos = filteredVideoDetails.map((video) => {
         const publishedAt = new Date(video.snippet.publishedAt);
-        const daysAgo = Math.max(
-          1,
-          Math.floor((now - publishedAt) / (1000 * 60 * 60 * 24)),
-        );
-
-        const views = parseInt(video.statistics.viewCount || 0);
-        const comments = parseInt(video.statistics.commentCount || 0);
-        const likes = parseInt(video.statistics.likeCount || 0);
-
         const duration = parseDuration(video.contentDetails?.duration || '');
-
-        const cpd = comments / daysAgo;
-        const cpv = views > 0 ? comments / views : 0;
-        const lpv = views > 0 ? likes / views : 0;
-        const engagementRate = views > 0 ? (likes + comments) / views : 0;
 
         return {
           id: video.id,
           title: video.snippet.title,
           publishedAt,
-          daysAgo,
-          views,
-          comments,
-          likes,
+          // Fractional days, so a 2-hour-old and a 47-hour-old upload differ
+          daysAgo: daysSince(publishedAt, now),
+          views: parseCount(video.statistics.viewCount) || 0,
+          // NaN when the creator hides likes or turns comments off: unknown,
+          // not zero, so these videos are left out of those baselines
+          likes: parseCount(video.statistics.likeCount),
+          comments: parseCount(video.statistics.commentCount),
           duration,
           formattedDuration: formatDuration(duration),
-          cpd,
-          cpv,
-          lpv,
-          engagementRate,
         };
       });
 
-      const avgCpd =
-        processedVideos.reduce((sum, v) => sum + v.cpd, 0) /
-        processedVideos.length;
-      const avgViews =
-        processedVideos.reduce((sum, v) => sum + v.views, 0) /
-        processedVideos.length;
-      const avgEngagement =
-        processedVideos.reduce((sum, v) => sum + v.engagementRate, 0) /
-        processedVideos.length;
-      const stdEngagement = Math.sqrt(
-        processedVideos.reduce(
-          (sum, v) => sum + Math.pow(v.engagementRate - avgEngagement, 2),
-          0,
-        ) / processedVideos.length,
-      );
+      const { videos: scored, baselines, maxAge: channelMaxAge } =
+        computeAnalytics(rawVideos);
 
-      const channelMaxAge = Math.max(...processedVideos.map((v) => v.daysAgo));
       setMaxAge(channelMaxAge);
-
-      const sortedByEngagement = [...processedVideos].sort(
-        (a, b) => a.engagementRate - b.engagementRate,
-      );
-      const getPercentile = (value) => {
-        const idx = sortedByEngagement.findIndex(
-          (v) => v.engagementRate >= value,
-        );
-        return (idx / sortedByEngagement.length) * 100;
-      };
-
-      setChannelAverages({
-        avgCpd,
-        avgViews,
-        avgEngagement,
-      });
-
-      const minimalVideosData = processedVideos.map((video) => {
-        const powerCpd = video.cpd / Math.pow(video.daysAgo, 0.5);
-        const zEngagement =
-          (video.engagementRate - avgEngagement) / stdEngagement;
-        const qualityPercentile = getPercentile(video.engagementRate);
-        const sustainedQuality =
-          video.engagementRate * Math.exp(-video.daysAgo / channelMaxAge);
-        return {
-          id: video.id,
-          title: video.title,
-          publishedAt: video.publishedAt,
-          daysAgo: video.daysAgo,
-          views: video.views,
-          comments: video.comments,
-          likes: video.likes,
-          duration: video.duration,
-          formattedDuration: video.formattedDuration,
-          cpd: video.cpd,
-          cpv: video.cpv,
-          lpv: video.lpv,
-          engagementRate: video.engagementRate,
-          powerCpd,
-          zEngagement,
-          qualityPercentile,
-          sustainedQuality,
-        };
-      });
-
-      setMinimalVideos(minimalVideosData);
-
-      const avgSustainedQuality = minimalVideosData.reduce((sum, v) => sum + v.sustainedQuality, 0) / minimalVideosData.length;
-
-      setChannelAverages({
-        avgCpd,
-        avgViews,
-        avgEngagement,
-        avgSustainedQuality,
-      });
+      setMinimalVideos(scored);
+      setChannelAverages(baselines);
 
       setProgress('');
     } catch (err) {
@@ -673,14 +469,14 @@ const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, avgSustainedQ
     const rows = sortedMinimal.map((v) => [
       `"${v.title.replace(/"/g, '""')}"`,
       v.views,
-      v.likes,
-      v.comments,
+      Number.isFinite(v.likes) ? v.likes : '',
+      Number.isFinite(v.comments) ? v.comments : '',
       v.formattedDuration,
-      v.cpd.toFixed(4),
-      v.cpv.toFixed(6),
-      v.lpv.toFixed(6),
-      v.engagementRate.toFixed(6),
-      v.daysAgo,
+      Number.isFinite(v.cpd) ? v.cpd.toFixed(4) : '',
+      Number.isFinite(v.cpv) ? v.cpv.toFixed(6) : '',
+      Number.isFinite(v.lpv) ? v.lpv.toFixed(6) : '',
+      Number.isFinite(v.engagementRate) ? v.engagementRate.toFixed(6) : '',
+      Math.floor(v.daysAgo),
       new Date(v.publishedAt).toISOString().split('T')[0],
       `https://www.youtube.com/watch?v=${v.id}`,
     ]);
@@ -712,44 +508,36 @@ const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, avgSustainedQ
       try {
         const data = JSON.parse(e.target.result);
         if (data.minimalVideos && data.channelInfo && data.channelAverages) {
-          setMinimalVideos(data.minimalVideos);
+          // JSON turns NaN into null; restore "unknown" before rescoring
+          const toNum = (x) => (x === null || x === undefined ? NaN : Number(x));
+          const rawVideos = data.minimalVideos.map((v) => ({
+            id: v.id,
+            title: v.title,
+            publishedAt: v.publishedAt,
+            daysAgo: Math.max(toNum(v.daysAgo), 1 / 24),
+            views: toNum(v.views) || 0,
+            likes: toNum(v.likes),
+            comments: toNum(v.comments),
+            duration: toNum(v.duration) || 0,
+            formattedDuration: v.formattedDuration,
+          }));
+          const { videos: scored, baselines, maxAge: loadedMaxAge } =
+            computeAnalytics(rawVideos);
+
+          setMinimalVideos(scored);
           setChannelInfo(data.channelInfo);
-          setChannelAverages(data.channelAverages);
+          setChannelAverages(baselines);
           setFetchedCount(data.fetchedCount || 0);
           setFilteredCount(data.filteredCount || 0);
-          setSortBy(data.sortBy || 'cpd');
-          setMaxAge(
-            data.maxAge ||
-              Math.max(...data.minimalVideos.map((v) => v.daysAgo)),
-          );
+          setSortBy(metrics[data.sortBy] ? data.sortBy : 'cpd');
+          setMaxAge(loadedMaxAge);
           if (data.weights) {
-            setWeights(data.weights);
-            setPendingWeights(data.weights);
+            const loadedWeights = sanitizeWeights(data.weights);
+            setWeights(loadedWeights);
+            setPendingWeights(loadedWeights);
           }
           setHasApiKey(true);
           setError('');
-
-          const sorted = [...data.minimalVideos].sort(
-            (a, b) =>
-              metrics[data.sortBy || 'cpd'](b) -
-              metrics[data.sortBy || 'cpd'](a),
-          );
-          setSortedMinimal(sorted);
-
-          const firstPageMinimal = sorted.slice(0, videosPerPage);
-          const firstPageEnriched = enrichVideos(
-            firstPageMinimal,
-            data.channelAverages.avgCpd,
-            data.channelAverages.avgViews,
-            data.channelAverages.avgEngagement,
-            data.channelAverages.avgSustainedQuality || 0,
-            0,
-            data.maxAge ||
-              Math.max(...data.minimalVideos.map((v) => v.daysAgo)),
-            data.weights || weights,
-          );
-          setEnrichedPages({ 0: firstPageEnriched });
-          setVideos(firstPageEnriched);
           setCurrentPage(0);
         } else {
           setError('Invalid data file. Please check the file format.');
@@ -1097,27 +885,29 @@ const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, avgSustainedQ
 
             <div className="border-t pt-4">
               <h3 className="font-semibold text-gray-900 mb-3">
-                Channel Averages (used for comparisons)
+                Channel Baselines (medians, used for comparisons)
               </h3>
               <div className="grid grid-cols-2 md:grid-cols-3 gap-4 text-sm">
                 <div>
-                  <div className="text-gray-600">Avg Comments/Day</div>
+                  <div className="text-gray-600">Median Comments/Day</div>
                   <div className="font-semibold text-gray-900">
-                    {channelAverages.avgCpd.toFixed(2)}
+                    {fmt(channelAverages.medCpd, 2)}
                   </div>
                 </div>
                 <div>
-                  <div className="text-gray-600">Avg Views</div>
+                  <div className="text-gray-600">Median Views</div>
                   <div className="font-semibold text-gray-900">
-                    {channelAverages.avgViews.toLocaleString(undefined, {
-                      maximumFractionDigits: 0,
-                    })}
+                    {Number.isFinite(channelAverages.medViews)
+                      ? channelAverages.medViews.toLocaleString(undefined, {
+                          maximumFractionDigits: 0,
+                        })
+                      : '—'}
                   </div>
                 </div>
                 <div>
-                  <div className="text-gray-600">Avg Engagement Rate</div>
+                  <div className="text-gray-600">Median Engagement Rate</div>
                   <div className="font-semibold text-gray-900">
-                    {(channelAverages.avgEngagement * 100).toFixed(3)}%
+                    {fmt(channelAverages.medEngagement * 100, 3)}%
                   </div>
                 </div>
               </div>
@@ -1163,16 +953,16 @@ const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, avgSustainedQ
                       ⭐ Mega Score (Combined)
                     </option>
                     <option value="viralOutliers">
-                      🔥 Viral Outliers (5x+ views)
+                      🔥 Viral Outliers (5x+ views for age)
                     </option>
                     <option value="engagementOutliers">
-                      ⚡ Engagement Outliers (3σ+)
+                      ⚡ Engagement Outliers (z &gt; 3)
                     </option>
                     <option value="commentOutliers">
-                      💬 Comment Outliers (10x+ CPD)
+                      💬 Comment Outliers (10x+ CPD for age)
                     </option>
                     <option value="underperformers">
-                      📉 Underperformers (2σ-)
+                      📉 Underperformers (z &lt; -2)
                     </option>
                   </select>
 
@@ -1259,7 +1049,7 @@ const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, avgSustainedQ
                     </div>
 
                     <div className="flex items-center gap-3">
-                      <div className="w-24 text-sm font-medium text-gray-700" title="How well this video holds up over time">
+                      <div className="w-24 text-sm font-medium text-gray-700" title="Views and engagement vs age peers, for videos 6+ months old (younger videos skip this)">
                         Evergreen
                       </div>
                       <input
@@ -1279,8 +1069,7 @@ const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, avgSustainedQ
 
                   <button
                     onClick={() => {
-                      const defaults = { discussion: 1.0, reach: 1.0, quality: 1.0, longevity: 1.0 };
-                      setPendingWeights(defaults);
+                      setPendingWeights(DEFAULT_WEIGHTS);
                     }}
                     className="mt-4 px-4 py-2 bg-gray-200 text-gray-700 rounded-lg font-semibold hover:bg-gray-300 transition text-sm"
                   >
@@ -1290,7 +1079,7 @@ const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, avgSustainedQ
                   <div className="mt-4 p-3 bg-blue-50 rounded border border-blue-200">
                     <p className="text-xs text-blue-900">
                       <strong>Score Interpretation:</strong><br/>
-                      &lt; 0.5 = Well below average | 0.5-1.0 = Below average | 1.0-1.5 = Average | 1.5-2.5 = Above average | 2.5-5.0 = Excellent | &gt; 5.0 = Exceptional
+                      1.0 = typical for this channel | &lt; 0.5 = Well below | 0.5-0.8 = Below | 0.8-1.25 = Typical | 1.25-2.5 = Above | 2.5-5.0 = Excellent | &gt; 5.0 = Exceptional
                     </p>
                   </div>
                 </div>
@@ -1365,7 +1154,7 @@ const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, avgSustainedQ
                             <div className="flex items-center gap-2">
                               <ThumbsUp className="w-4 h-4 text-gray-400" />
                               <span className="font-semibold">
-                                {video.likes.toLocaleString()}
+                                {fmtCount(video.likes)}
                               </span>
                               <span className="text-gray-600">likes</span>
                             </div>
@@ -1373,7 +1162,7 @@ const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, avgSustainedQ
                             <div className="flex items-center gap-2">
                               <MessageSquare className="w-4 h-4 text-gray-400" />
                               <span className="font-semibold">
-                                {video.comments.toLocaleString()}
+                                {fmtCount(video.comments, 'off')}
                               </span>
                               <span className="text-gray-600">comments</span>
                             </div>
@@ -1381,7 +1170,7 @@ const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, avgSustainedQ
                             <div className="flex items-center gap-2">
                               <TrendingUp className="w-4 h-4 text-gray-400" />
                               <span className="font-semibold">
-                                {video.daysAgo}
+                                {Math.floor(video.daysAgo)}
                               </span>
                               <span className="text-gray-600">days ago</span>
                             </div>
@@ -1397,19 +1186,19 @@ const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, avgSustainedQ
 
                           <div className="flex flex-wrap gap-2 mb-3">
                             <span className="px-2 py-1 bg-blue-100 text-blue-800 rounded text-xs font-semibold">
-                              CPD: {video.cpd.toFixed(2)}
+                              CPD: {fmt(video.cpd, 2)}
                             </span>
 
                             <span className="px-2 py-1 bg-purple-100 text-purple-800 rounded text-xs font-semibold">
-                              CPV: {(video.cpv * 1000).toFixed(2)}‰
+                              CPV: {fmt(video.cpv * 1000, 2)}‰
                             </span>
 
                             <span className="px-2 py-1 bg-green-100 text-green-800 rounded text-xs font-semibold">
-                              LPV: {(video.lpv * 100).toFixed(2)}%
+                              LPV: {fmt(video.lpv * 100, 2)}%
                             </span>
 
                             <span className="px-2 py-1 bg-orange-100 text-orange-800 rounded text-xs font-semibold">
-                              Eng: {(video.engagementRate * 100).toFixed(2)}%
+                              Eng: {fmt(video.engagementRate * 100, 2)}%
                             </span>
 
                             {video.greatQuality > 2 && (
@@ -1424,20 +1213,19 @@ const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, avgSustainedQ
                               </span>
                             )}
 
-                            {video.sustainedQuality >
-                              channelAverages.avgEngagement * 0.5 && (
+                            {video.sustainedQuality > 2 && (
                               <span className="px-2 py-1 bg-cyan-100 text-cyan-800 rounded text-xs font-semibold">
                                 ⏰ Sustained Quality
                               </span>
                             )}
 
-                            {video.qualityPercentile > 90 && (
+                            {video.qualityPercentile >= 90 && (
                               <span className="px-2 py-1 bg-emerald-100 text-emerald-800 rounded text-xs font-semibold">
                                 🏆 Top 10% Quality
                               </span>
                             )}
 
-                            {video.powerCpd > 1 && (
+                            {video.powerCpd > 2 * channelAverages.medPowerCpd && (
                               <span className="px-2 py-1 bg-teal-100 text-teal-800 rounded text-xs font-semibold">
                                 ⚡ Power CPD
                               </span>
@@ -1508,46 +1296,66 @@ const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, avgSustainedQ
                                     <span className="text-gray-600">
                                       Comments Per Day (CPD) =
                                     </span>{' '}
-                                    {video.comments} comments ÷ {video.daysAgo}{' '}
-                                    days ={' '}
+                                    {fmtCount(video.comments, 'off')} comments ÷{' '}
+                                    {fmt(video.daysAgo, 1)} days ={' '}
                                     <span className="font-bold">
-                                      {video.cpd.toFixed(4)}
+                                      {fmt(video.cpd, 4)}
                                     </span>
                                   </div>
                                   <div>
                                     <span className="text-gray-600">
                                       Comments Per View (CPV) =
                                     </span>{' '}
-                                    {video.comments} comments ÷{' '}
+                                    {fmtCount(video.comments, 'off')} comments ÷{' '}
                                     {video.views.toLocaleString()} views ={' '}
                                     <span className="font-bold">
-                                      {video.cpv.toFixed(6)}
+                                      {fmt(video.cpv, 6)}
                                     </span>{' '}
-                                    ({(video.cpv * 1000).toFixed(2)}‰)
+                                    ({fmt(video.cpv * 1000, 2)}‰)
                                   </div>
                                   <div>
                                     <span className="text-gray-600">
                                       Likes Per View (LPV) =
                                     </span>{' '}
-                                    {video.likes} likes ÷{' '}
+                                    {fmtCount(video.likes)} likes ÷{' '}
                                     {video.views.toLocaleString()} views ={' '}
                                     <span className="font-bold">
-                                      {video.lpv.toFixed(6)}
+                                      {fmt(video.lpv, 6)}
                                     </span>{' '}
-                                    ({(video.lpv * 100).toFixed(2)}%)
+                                    ({fmt(video.lpv * 100, 2)}%)
                                   </div>
                                   <div>
                                     <span className="text-gray-600">
                                       Engagement Rate =
                                     </span>{' '}
-                                    ({video.likes} likes + {video.comments}{' '}
-                                    comments) ÷ {video.views.toLocaleString()}{' '}
-                                    views ={' '}
+                                    ({fmtCount(video.likes)} likes +{' '}
+                                    {fmtCount(video.comments, 'off')} comments) ÷{' '}
+                                    {video.views.toLocaleString()} views ={' '}
                                     <span className="font-bold">
-                                      {video.engagementRate.toFixed(6)}
+                                      {fmt(video.engagementRate, 6)}
                                     </span>{' '}
-                                    ({(video.engagementRate * 100).toFixed(2)}%)
+                                    ({fmt(video.engagementRate * 100, 2)}%)
                                   </div>
+                                  <div>
+                                    <span className="text-gray-600">
+                                      Adjusted Engagement =
+                                    </span>{' '}
+                                    (interactions +{' '}
+                                    {fmt(channelAverages.priorViews, 0)} ×{' '}
+                                    {fmt(channelAverages.pooledEngagement, 4)}) ÷
+                                    (views + {fmt(channelAverages.priorViews, 0)})
+                                    ={' '}
+                                    <span className="font-bold">
+                                      {fmt(video.engShrunk, 6)}
+                                    </span>{' '}
+                                    ({fmt(video.engShrunk * 100, 2)}%)
+                                  </div>
+                                </div>
+                                <div className="text-gray-600 mt-1 text-xs">
+                                  Adjusted engagement pulls low-view videos
+                                  toward the channel rate, so a handful of
+                                  views can't fake a high score. Rankings,
+                                  z-scores and percentiles use it.
                                 </div>
                               </div>
 
@@ -1560,33 +1368,29 @@ const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, avgSustainedQ
                                     <span className="text-gray-600">
                                       CPD Ratio =
                                     </span>{' '}
-                                    {video.cpd.toFixed(2)} ÷{' '}
-                                    {channelAverages.avgCpd.toFixed(2)} (channel
-                                    avg) ={' '}
+                                    CPD vs median of videos of similar age ={' '}
                                     <span className="font-bold">
-                                      {video.cpdRatio.toFixed(2)}x
+                                      {fmt(video.cpdRatio, 2)}x
                                     </span>
                                   </div>
                                   <div>
                                     <span className="text-gray-600">
                                       Views Ratio =
                                     </span>{' '}
-                                    {video.views.toLocaleString()} ÷{' '}
-                                    {channelAverages.avgViews.toFixed(0)}{' '}
-                                    (channel avg) ={' '}
+                                    views vs median of videos of similar age ={' '}
                                     <span className="font-bold">
-                                      {video.viewsRatio.toFixed(2)}x
+                                      {fmt(video.viewsRatio, 2)}x
                                     </span>
                                   </div>
                                   <div>
                                     <span className="text-gray-600">
                                       Engagement Ratio =
                                     </span>{' '}
-                                    {video.engagementRate.toFixed(6)} ÷{' '}
-                                    {channelAverages.avgEngagement.toFixed(6)}{' '}
-                                    (channel avg) ={' '}
+                                    {fmt(video.engShrunk, 6)} ÷{' '}
+                                    {fmt(channelAverages.medEngagement, 6)}{' '}
+                                    (channel median) ={' '}
                                     <span className="font-bold">
-                                      {video.engagementRatio.toFixed(2)}x
+                                      {fmt(video.engagementRatio, 2)}x
                                     </span>
                                   </div>
                                 </div>
@@ -1603,25 +1407,25 @@ const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, avgSustainedQ
                                         Mega Score =
                                       </span>{' '}
                                       <span className="font-bold text-orange-600">
-                                        {video.megaScore?.toFixed(2)}
+                                        {fmt(video.megaScore, 2)}
                                       </span>
                                     </div>
                                     <div className="text-gray-600 mt-1">
-                                      Weighted geometric mean of: Discussion ({weights.discussion.toFixed(1)}), Virality ({weights.reach.toFixed(1)}), Engagement ({weights.quality.toFixed(1)}), Evergreen ({weights.longevity.toFixed(1)})
+                                      Weighted geometric mean of: Discussion ({weights.discussion.toFixed(1)}), Virality ({weights.reach.toFixed(1)}), Engagement ({weights.quality.toFixed(1)}), Evergreen ({weights.longevity.toFixed(1)}). Parts shown as — are left out.
                                     </div>
                                   </div>
                                   <div className="font-mono text-xs">
                                     <div>
-                                      <span className="text-gray-600">Discussion Ratio (CPD) =</span> {video.cpdRatio?.toFixed(2)}x
+                                      <span className="text-gray-600">Discussion (CPD vs age peers) =</span> {fmt(video.cpdRatio, 2)}x
                                     </div>
                                     <div>
-                                      <span className="text-gray-600">Virality Ratio (Views) =</span> {video.viewsRatio?.toFixed(2)}x
+                                      <span className="text-gray-600">Virality (Views vs age peers) =</span> {fmt(video.viewsRatio, 2)}x
                                     </div>
                                     <div>
-                                      <span className="text-gray-600">Engagement Ratio =</span> {video.engagementRatio?.toFixed(2)}x
+                                      <span className="text-gray-600">Engagement (vs channel median) =</span> {fmt(video.engagementRatio, 2)}x
                                     </div>
                                     <div>
-                                      <span className="text-gray-600">Evergreen Ratio =</span> {video.sustainedQualityRatio?.toFixed(2)}x
+                                      <span className="text-gray-600">Evergreen (Sustained Quality) =</span> {fmt(video.sustainedQuality, 2)}x
                                     </div>
                                   </div>
                                 </div>
@@ -1637,17 +1441,17 @@ const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, avgSustainedQ
                                       <span className="text-gray-600">
                                         Great Quality Score =
                                       </span>{' '}
-                                      sqrt({video.cpdRatio.toFixed(2)} (cpd
-                                      ratio) × {video.lpv.toFixed(4)} (lpv) ×{' '}
-                                      {video.engagementRatio.toFixed(2)} (eng
-                                      ratio)) ={' '}
+                                      cbrt({fmt(video.cpdRatio, 2)} (cpd ratio)
+                                      × {fmt(video.cpvRatio, 2)} (cpv ratio) ×{' '}
+                                      {fmt(video.lpvRatio, 2)} (lpv ratio)) ={' '}
                                       <span className="font-bold">
-                                        {video.greatQuality?.toFixed(2)}
+                                        {fmt(video.greatQuality, 2)}
                                       </span>
                                     </div>
                                     <div className="text-gray-600 mt-1">
-                                      Geometric mean of normalized metrics -
-                                      higher means better overall watchability.
+                                      Geometric mean of three ratios to the
+                                      channel median. 2.0 means twice the
+                                      median on average across all three.
                                     </div>
                                   </div>
 
@@ -1656,17 +1460,17 @@ const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, avgSustainedQ
                                       <span className="text-gray-600">
                                         Hidden Gem V2 =
                                       </span>{' '}
-                                      {video.zEngagement.toFixed(2)} (z-eng) ÷
-                                      sqrt(log10({video.viewsRatio.toFixed(1)} +
-                                      1)) ={' '}
+                                      robust z of engagement left over after
+                                      views ={' '}
                                       <span className="font-bold">
-                                        {video.hiddenGemV2?.toFixed(2)}
+                                        {fmt(video.hiddenGemV2, 2)}
                                       </span>
                                     </div>
                                     <div className="text-gray-600 mt-1">
-                                      High engagement relative to average,
-                                      normalized against view count. Finds
-                                      underrated gems.
+                                      How far engagement beats what this
+                                      video's view count predicts on this
+                                      channel. Only videos below the median
+                                      views for their age score.
                                     </div>
                                   </div>
 
@@ -1675,16 +1479,17 @@ const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, avgSustainedQ
                                       <span className="text-gray-600">
                                         Sustained Quality =
                                       </span>{' '}
-                                      {video.engagementRate.toFixed(6)} (eng
-                                      rate) × e^(-{video.daysAgo} / {maxAge}) ={' '}
+                                      sqrt({fmt(video.viewsRatio, 2)} (views
+                                      ratio) × {fmt(video.engagementRatio, 2)}{' '}
+                                      (eng ratio)) ={' '}
                                       <span className="font-bold">
-                                        {video.sustainedQuality?.toFixed(6)}
+                                        {fmt(video.sustainedQuality, 2)}
                                       </span>
                                     </div>
                                     <div className="text-gray-600 mt-1">
-                                      Engagement adjusted for age using
-                                      exponential decay based on oldest video (
-                                      {maxAge} days). Rewards timeless content.
+                                      Videos 6+ months old that out-draw videos
+                                      of the same age and keep engagement up.
+                                      Newer videos show a dash.
                                     </div>
                                   </div>
 
@@ -1693,11 +1498,12 @@ const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, avgSustainedQ
                                       <span className="text-gray-600">
                                         Quality Percentile =
                                       </span>{' '}
-                                      {video.qualityPercentile?.toFixed(1)}%
+                                      {fmt(video.qualityPercentile, 1)}%
                                     </div>
                                     <div className="text-gray-600 mt-1">
-                                      Video ranks higher than this percentage of
-                                      channel videos by engagement rate.
+                                      Where this video ranks among the
+                                      channel's videos by adjusted engagement
+                                      (ties share a rank).
                                     </div>
                                   </div>
                                 </div>
@@ -1713,15 +1519,15 @@ const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, avgSustainedQ
                                       <span className="text-gray-600">
                                         Power CPD =
                                       </span>{' '}
-                                      {video.cpd.toFixed(4)} ÷ ({video.daysAgo}
-                                      ^0.5) ={' '}
+                                      {fmtCount(video.comments, 'off')} comments ÷
+                                      sqrt({fmt(video.daysAgo, 1)} days) ={' '}
                                       <span className="font-bold">
-                                        {video.powerCpd?.toFixed(4)}
+                                        {fmt(video.powerCpd, 4)}
                                       </span>
                                     </div>
                                     <div className="text-gray-600 mt-1">
-                                      Square-root decay boosts comments on older
-                                      videos.
+                                      Like CPD with a gentler age penalty, so
+                                      older videos aren't buried.
                                     </div>
                                   </div>
 
@@ -1730,16 +1536,19 @@ const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, avgSustainedQ
                                       <span className="text-gray-600">
                                         Z-Score Engagement =
                                       </span>{' '}
-                                      ({video.engagementRate.toFixed(6)} -{' '}
-                                      {channelAverages.avgEngagement.toFixed(6)}
-                                      ) ÷ std ={' '}
+                                      ({fmt(video.engShrunk, 6)} -{' '}
+                                      {fmt(channelAverages.medEngagement, 6)}
+                                      ) ÷{' '}
+                                      {fmt(channelAverages.engagementSpread, 6)}{' '}
+                                      ={' '}
                                       <span className="font-bold">
-                                        {video.zEngagement?.toFixed(2)}
+                                        {fmt(video.zEngagement, 2)}
                                       </span>
                                     </div>
                                     <div className="text-gray-600 mt-1">
-                                      Standardized engagement for fair
-                                      comparison across channel.
+                                      Distance from the channel median in
+                                      robust standard deviations (MAD based),
+                                      so a few odd videos can't skew it.
                                     </div>
                                   </div>
                                 </div>
@@ -1767,27 +1576,7 @@ const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, avgSustainedQ
                   <button
                     onClick={() => {
                       if (currentPage > 0) {
-                        const newPage = currentPage - 1;
-                        let pageEnriched = enrichedPages[newPage];
-                        if (!pageEnriched) {
-                          const start = newPage * videosPerPage;
-                          const end = start + videosPerPage;
-                          const pageMinimal = sortedMinimal.slice(start, end);
-                          pageEnriched = enrichVideos(
-                            pageMinimal,
-                            channelAverages.avgCpd,
-                            channelAverages.avgViews,
-                            channelAverages.avgEngagement,
-                            0,
-                            maxAge,
-                          );
-                          setEnrichedPages((prev) => ({
-                            ...prev,
-                            [newPage]: pageEnriched,
-                          }));
-                        }
-                        setVideos(pageEnriched);
-                        setCurrentPage(newPage);
+                        setCurrentPage(currentPage - 1);
                       }
                     }}
                     disabled={currentPage === 0}
@@ -1805,35 +1594,6 @@ const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, avgSustainedQ
                           );
                         }
 
-                        let pageEnriched = enrichedPages[newPage];
-                        if (!pageEnriched) {
-                          const start = newPage * videosPerPage;
-                          const end = start + videosPerPage;
-                          const pageMinimal = sortedMinimal.slice(start, end);
-                          pageEnriched = enrichVideos(
-                            pageMinimal,
-                            channelAverages.avgCpd,
-                            channelAverages.avgViews,
-                            channelAverages.avgEngagement,
-                            0,
-                            maxAge,
-                          );
-                          setEnrichedPages((prev) => {
-                            const newPages = {
-                              ...prev,
-                              [newPage]: pageEnriched,
-                            };
-                            const keys = Object.keys(newPages)
-                              .map(Number)
-                              .sort((a, b) => b - a);
-                            if (keys.length > 3) {
-                              const toRemove = keys.slice(3);
-                              toRemove.forEach((k) => delete newPages[k]);
-                            }
-                            return newPages;
-                          });
-                        }
-                        setVideos(pageEnriched);
                         setCurrentPage(newPage);
                       }
                     }}
@@ -1866,9 +1626,10 @@ const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, avgSustainedQ
                       Published
                     </p>
                     <p className="text-gray-600">
-                      Shows ongoing discussion velocity. A video with 100
-                      comments in 10 days (CPD=10) is more actively discussed
-                      than one with 100 comments in 100 days (CPD=1).
+                      Shows discussion velocity. Comments arrive mostly in a
+                      video's first days, so raw CPD favours new uploads; the
+                      CPD Ratio compares each video with others of a similar
+                      age instead.
                     </p>
                   </div>
 
@@ -1907,8 +1668,11 @@ const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, avgSustainedQ
                       <strong>Formula:</strong> (Likes + Comments) ÷ Views
                     </p>
                     <p className="text-gray-600">
-                      Overall engagement combining both actions. Shows what
-                      percentage of viewers interacted.
+                      Overall engagement combining both actions. Rankings and
+                      badges use an adjusted rate that pulls low-view videos
+                      toward the channel rate, so a few views can't fake a
+                      high score. Hidden likes or disabled comments show as
+                      unknown and are left out of the baselines.
                     </p>
                   </div>
 
@@ -1917,17 +1681,24 @@ const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, avgSustainedQ
                       ⭐ Mega Score
                     </h4>
                     <p className="text-gray-700 mb-1">
-                      <strong>Formula:</strong> Weighted geometric mean of Discussion Ratio<sup>w</sup> × Virality Ratio<sup>w</sup> × Engagement Ratio<sup>w</sup> × Evergreen Ratio<sup>w</sup>
+                      <strong>Formula:</strong> (CPD Ratio<sup>w</sup> × Views Ratio<sup>w</sup> × Engagement Ratio<sup>w</sup> × Sustained Quality<sup>w</sup>)<sup>1/Σw</sup>
                     </p>
                     <p className="text-gray-600 mb-2">
-                      Combines four distinct dimensions (discussion, virality, engagement, longevity) into a single comprehensive quality score. Weights default to 1.0 each but can be tuned.
+                      Combines discussion and virality (both vs videos of a
+                      similar age), engagement (vs the channel median) and
+                      evergreen (Sustained Quality, 6+ month videos only).
+                      Each part is 1 for a typical video, so the score is too.
+                      Unknown parts (comments off, hidden likes, too young for
+                      evergreen) are left out rather than counted as zero. A
+                      zero part counts as 0.05. Weights default to 1.0 and can
+                      be tuned.
                     </p>
                     <p className="text-gray-700 mb-1">
                       <strong>Interpretation:</strong>
                     </p>
                     <ul className="text-gray-600 text-xs space-y-0.5">
-                      <li>&lt; 0.5 = Well below average | 0.5-1.0 = Below average</li>
-                      <li>1.0-1.5 = Average | 1.5-2.5 = Above average</li>
+                      <li>&lt; 0.5 = Well below | 0.5-0.8 = Below</li>
+                      <li>0.8-1.25 = Typical | 1.25-2.5 = Above</li>
                       <li>2.5-5.0 = Excellent | &gt; 5.0 = Exceptional</li>
                     </ul>
                     <p className="text-gray-700 mt-2">
@@ -1940,14 +1711,16 @@ const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, avgSustainedQ
                       ⚡ Power CPD
                     </h4>
                     <p className="text-gray-700 mb-1">
-                      <strong>Formula:</strong> CPD ÷ sqrt(Days Since Published)
+                      <strong>Formula:</strong> Comments ÷ sqrt(Days Since
+                      Published)
                     </p>
                     <p className="text-gray-600 mb-2">
-                      Applies square-root decay to age, boosting comments on
-                      older videos proportionally.
+                      Like CPD with a square-root age penalty instead of a
+                      linear one, so older videos aren't buried.
                     </p>
                     <p className="text-gray-700">
-                      <strong>Tagged when:</strong> Score &gt; 1
+                      <strong>Tagged when:</strong> Score &gt; 2× the channel
+                      median
                     </p>
                   </div>
                 </div>
@@ -1958,16 +1731,16 @@ const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, avgSustainedQ
                       🎬 Great Quality Score
                     </h4>
                     <p className="text-gray-700 mb-1">
-                      <strong>Formula:</strong> sqrt(CPD Ratio × LPV ×
-                      Engagement Ratio)
+                      <strong>Formula:</strong> cbrt(CPD Ratio × CPV Ratio ×
+                      LPV Ratio)
                     </p>
                     <p className="text-gray-600 mb-2">
-                      Geometric mean of three normalized metrics. Videos must
-                      perform well across all dimensions.
+                      Geometric mean of three ratios to the channel median.
+                      Videos must perform well across all dimensions.
                     </p>
                     <p className="text-gray-700">
-                      <strong>Tagged when:</strong> Score &gt; 2.0 (exceptional
-                      across all metrics)
+                      <strong>Tagged when:</strong> Score &gt; 2.0 (twice the
+                      median on average across all three)
                     </p>
                   </div>
 
@@ -1976,12 +1749,14 @@ const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, avgSustainedQ
                       💎 Hidden Gem V2
                     </h4>
                     <p className="text-gray-700 mb-1">
-                      <strong>Formula:</strong> Z-Score Engagement ÷
-                      sqrt(log10(Views Ratio + 1))
+                      <strong>Formula:</strong> robust z of (log engagement −
+                      expected log engagement for its view count)
                     </p>
                     <p className="text-gray-600 mb-2">
-                      Finds underrated videos with high engagement relative to
-                      average, normalized against view count.
+                      Fits how engagement varies with views on this channel,
+                      then finds videos that beat the fit. Only videos below
+                      the median views for their age score, and videos under
+                      100 views are too noisy to judge.
                     </p>
                     <p className="text-gray-700">
                       <strong>Tagged when:</strong> Score &gt; 2.0 (engagement
@@ -1994,13 +1769,17 @@ const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, avgSustainedQ
                       ⏰ Sustained Quality
                     </h4>
                     <p className="text-gray-700 mb-1">
-                      <strong>Formula:</strong> Engagement Rate × e^(-days /
-                      maxChannelAge)
+                      <strong>Formula:</strong> sqrt(Views Ratio × Engagement
+                      Ratio), for videos 6+ months old
                     </p>
-                    <p className="text-gray-600">
-                      Engagement adjusted for age using exponential decay based
-                      on the oldest video in the channel. Rewards timeless
-                      content that continues to engage.
+                    <p className="text-gray-600 mb-2">
+                      Older videos that out-draw videos of the same age while
+                      keeping engagement up. YouTube only reports lifetime
+                      totals, so this can't separate a big launch from a long
+                      tail; treat it as a pointer to evergreen content.
+                    </p>
+                    <p className="text-gray-700">
+                      <strong>Tagged when:</strong> Score &gt; 2.0
                     </p>
                   </div>
 
@@ -2009,15 +1788,15 @@ const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, avgSustainedQ
                       🏆 Quality Percentile
                     </h4>
                     <p className="text-gray-700 mb-1">
-                      <strong>Formula:</strong> percentile_rank(Engagement Rate)
-                      × 100
+                      <strong>Formula:</strong> percentile_rank(Adjusted
+                      Engagement) × 100
                     </p>
                     <p className="text-gray-600 mb-2">
-                      Video's rank by engagement rate as a percentage. Top 10%
-                      means video outperforms 90% of channel.
+                      Video's rank by adjusted engagement as a percentage,
+                      with tied videos sharing the middle of their rank.
                     </p>
                     <p className="text-gray-700">
-                      <strong>Tagged when:</strong> Percentile &gt; 90 (top 10%
+                      <strong>Tagged when:</strong> Percentile ≥ 90 (top 10%
                       of channel)
                     </p>
                   </div>
@@ -2027,24 +1806,27 @@ const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, avgSustainedQ
                       ⚖️ Z-Score Engagement
                     </h4>
                     <p className="text-gray-700 mb-1">
-                      <strong>Formula:</strong> (Engagement - Mean) / Std Dev
+                      <strong>Formula:</strong> (Adjusted Engagement − Median) ÷
+                      robust Std Dev (1.4826 × MAD)
                     </p>
                     <p className="text-gray-600 mb-2">
-                      Standardizes engagement across videos, allowing comparison
-                      regardless of scale.
+                      Standardizes engagement across videos. Median and MAD
+                      replace mean and standard deviation, so a few odd videos
+                      can't skew everyone else's score.
                     </p>
                     <p className="text-gray-700">
-                      <strong>Tagged when:</strong> Score &gt; 2 (2+ standard
-                      deviations above mean)
+                      <strong>Tagged when:</strong> Score &gt; 2 (2+ robust
+                      standard deviations above the median)
                     </p>
                   </div>
 
                   <div className="bg-blue-50 p-3 rounded border border-blue-200">
                     <p className="text-xs text-blue-900">
                       <strong>Note on Ratios:</strong> All "ratio" metrics
-                      compare a video's performance to the channel average. A
-                      ratio of 2.0 means the video is 2x better than average for
-                      that metric.
+                      compare a video with the channel median. Views and CPD
+                      ratios compare with videos of a similar age, because
+                      both grow with time. A ratio of 2.0 means twice the
+                      median for that metric.
                     </p>
                   </div>
                 </div>
@@ -2061,7 +1843,7 @@ const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, avgSustainedQ
                         🔥 Viral Outliers
                       </h4>
                       <p className="text-gray-700 mb-1">
-                        <strong>Criteria:</strong> Videos with 5x+ the channel average views
+                        <strong>Criteria:</strong> Videos with 5x+ the median views of videos of a similar age
                       </p>
                       <p className="text-gray-600 mb-1">
                         <strong>What it identifies:</strong> Videos that exceeded typical channel virality
@@ -2076,7 +1858,7 @@ const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, avgSustainedQ
                         ⚡ Engagement Outliers
                       </h4>
                       <p className="text-gray-700 mb-1">
-                        <strong>Criteria:</strong> Videos with engagement rate 3+ standard deviations above channel average (Z-Score &gt; 3)
+                        <strong>Criteria:</strong> Adjusted engagement 3+ robust standard deviations above the channel median (Z-Score &gt; 3)
                       </p>
                       <p className="text-gray-600 mb-1">
                         <strong>What it identifies:</strong> Exceptionally engaging videos relative to channel norm
@@ -2093,7 +1875,7 @@ const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, avgSustainedQ
                         💬 Comment Outliers
                       </h4>
                       <p className="text-gray-700 mb-1">
-                        <strong>Criteria:</strong> Videos with 10x+ the channel average Comments Per Day (CPD ratio &gt; 10)
+                        <strong>Criteria:</strong> Videos with 10x+ the median Comments Per Day of videos of a similar age (CPD ratio &gt; 10)
                       </p>
                       <p className="text-gray-600 mb-1">
                         <strong>What it identifies:</strong> Videos that sparked disproportionate discussion
@@ -2108,7 +1890,7 @@ const enrichForSorting = (videos, avgCpd, avgViews, avgEngagement, avgSustainedQ
                         📉 Underperformers
                       </h4>
                       <p className="text-gray-700 mb-1">
-                        <strong>Criteria:</strong> Videos with engagement rate 2+ standard deviations below channel average (Z-Score &lt; -2)
+                        <strong>Criteria:</strong> Adjusted engagement 2+ robust standard deviations below the channel median (Z-Score &lt; -2)
                       </p>
                       <p className="text-gray-600 mb-1">
                         <strong>What it identifies:</strong> Videos that underperformed audience engagement expectations
